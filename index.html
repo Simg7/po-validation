@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Spreadsheet Validator</title>
+
+<!-- PapaParse for CSV -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<!-- SheetJS for Excel -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<style>
+/* ─── Reset & Base ──────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #f0f2f5; color: #1a1a2e; line-height: 1.5;
+}
+.app { max-width: 1200px; margin: 0 auto; padding: 24px 16px; }
+h1 { font-size: 1.75rem; font-weight: 700; margin-bottom: 8px; }
+.subtitle { color: #555; margin-bottom: 24px; }
+
+/* ─── Upload Panel ──────────────────────────────────────────────────── */
+.upload-panel {
+  background: #fff; border-radius: 12px; padding: 24px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 24px;
+}
+.upload-row { display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 16px; }
+.upload-group { flex: 1; min-width: 250px; }
+.upload-group label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 0.9rem; }
+.upload-group input[type="file"] {
+  width: 100%; padding: 8px; border: 2px dashed #ccc;
+  border-radius: 8px; background: #fafafa; cursor: pointer;
+}
+.upload-group input[type="file"]:hover { border-color: #4361ee; }
+.file-hint { font-size: 0.78rem; color: #888; margin-top: 4px; }
+.btn-process {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 28px; background: #4361ee; color: #fff; border: none;
+  border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer;
+}
+.btn-process:hover:not(:disabled) { background: #3a56d4; }
+.btn-process:disabled { opacity: 0.5; cursor: not-allowed; }
+.error { color: #e63946; margin-top: 12px; font-weight: 500; }
+
+/* ─── Summary ───────────────────────────────────────────────────────── */
+.summary-panel {
+  background: #fff; border-radius: 12px; padding: 20px 24px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 24px;
+}
+.summary-panel h2 { font-size: 1.1rem; margin-bottom: 12px; }
+.summary-grid { display: flex; flex-wrap: wrap; gap: 12px; }
+.summary-card {
+  background: #f8f9fa; border-radius: 8px; padding: 10px 16px;
+  min-width: 130px; text-align: center;
+}
+.summary-card .count { font-size: 1.5rem; font-weight: 700; color: #4361ee; }
+.summary-card .label { font-size: 0.75rem; color: #666; margin-top: 2px; }
+
+/* ─── Box Panel ─────────────────────────────────────────────────────── */
+.box-panel {
+  background: #fff; border-radius: 12px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 16px; overflow: hidden;
+}
+.box-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 20px; cursor: pointer; user-select: none;
+}
+.box-header:hover { background: #f8f9fa; }
+.box-title { font-weight: 700; font-size: 0.95rem; }
+.box-count {
+  background: #4361ee; color: #fff; border-radius: 12px;
+  padding: 2px 10px; font-size: 0.8rem; font-weight: 600; margin-left: 10px;
+}
+.box-count.zero { background: #ccc; }
+.box-actions { display: flex; gap: 8px; }
+.btn-sm {
+  padding: 4px 12px; border: 1px solid #ddd; border-radius: 6px;
+  background: #fff; font-size: 0.78rem; cursor: pointer; font-weight: 500;
+}
+.btn-sm:hover { background: #4361ee; color: #fff; border-color: #4361ee; }
+.box-body { border-top: 1px solid #eee; max-height: 400px; overflow: auto; }
+.box-body.collapsed { display: none; }
+
+/* ─── Table ─────────────────────────────────────────────────────────── */
+.data-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.data-table th {
+  background: #f1f3f5; padding: 8px 12px; text-align: left;
+  font-weight: 600; position: sticky; top: 0; z-index: 1;
+}
+.data-table td { padding: 6px 12px; border-bottom: 1px solid #f0f0f0; }
+.data-table tr:hover td { background: #f8f9ff; }
+.empty-msg { padding: 20px; text-align: center; color: #999; font-style: italic; }
+
+/* ─── Responsive ────────────────────────────────────────────────────── */
+@media (max-width: 600px) {
+  .upload-row { flex-direction: column; }
+  .summary-grid { flex-direction: column; }
+}
+#results { display: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Spreadsheet Validator</h1>
+  <p class="subtitle">Compare PO and Customer spreadsheets to find exceptions</p>
+
+  <div class="upload-panel">
+    <div class="upload-row">
+      <div class="upload-group">
+        <label for="poFile">PO File (CSV)</label>
+        <input type="file" id="poFile" accept=".csv" />
+        <div class="file-hint">Supplier purchase orders &mdash; CSV format</div>
+      </div>
+      <div class="upload-group">
+        <label for="custFile">Customer File (XLSX / XLS)</label>
+        <input type="file" id="custFile" accept=".xlsx,.xls" />
+        <div class="file-hint">Customer orders &mdash; Excel format</div>
+      </div>
+    </div>
+    <button class="btn-process" id="btnProcess">Process</button>
+    <div class="error" id="errorMsg"></div>
+  </div>
+
+  <div id="results">
+    <div class="summary-panel" id="summaryPanel"></div>
+    <div id="boxesContainer"></div>
+  </div>
+</div>
+
+<script>
+// =====================================================================
+//  COMPARISON ENGINE  (pure JS, no dependencies)
+// =====================================================================
+
+const TRUCK_LANE_MAP = {
+  'MANHATTAN':      'MIN',
+  'BRONX':          'MIN',
+  'AM TRUCKING':    'AMNJA',
+  'LAKEWOOD TRUCK': 'NJA',
+  'ANIBAL':         'NJA2',
+  'BROOKLYN':       'MIN',
+  'WAREHOUSE':      'NJA',
+  'PHILADELPHIA':   'MIN',
+  'NORTH JERSEY':   'MIN',
+  'CZECHMATE':      'NJA2',
+  'ITC':            'ITC',
+};
+
+const SPECIAL_TRUCKS = new Set(['YONASON', 'MEMO']);
+
+// Model numbers to ignore (unless truck is Memo or Yonason)
+const IGNORED_MODELS_EXACT = new Set([
+  'REMOVAL',
+  'GAS FLEX 4 FT',
+  'CHECK INSTALLATION',
+  'SHIPPING',
+  'VENT',
+  'WATERLINE',
+  "WASHER HOSES 4'",
+  'ELECTRIC CORD',
+  'DISCOUNT',
+  'PAYMENT',
+  'REBATE',
+  'REMOVE REFRIGERATOR DOOR',
+  'REMOVE AND BRING',
+  'WALKUP $5 PER FLOOR',
+  'REVERSE DOOR',
+  'VELCRO',
+  'NOTE',
+  'LG PROMO REBATE',
+]);
+
+function shouldIgnoreModel(modelNumber, truck) {
+  const m = norm(modelNumber);
+  const t = norm(truck);
+  // Never ignore if truck is Memo or Yonason
+  if (t === 'YONASON' || t === 'MEMO') return false;
+  // Exact matches (check both original and stripped form)
+  if (IGNORED_MODELS_EXACT.has(m)) return true;
+  // Contains the word INSTALL
+  if (m.includes('INSTALL')) return true;
+  return false;
+}
+
+function norm(val) {
+  if (val === null || val === undefined) return '';
+  return String(val).trim().toUpperCase();
+}
+
+// Normalize model number for matching: trim, uppercase, remove spaces and hyphens
+function normModel(val) {
+  return norm(val).replace(/[\s\-]/g, '');
+}
+
+function parseQty(val) {
+  if (val === null || val === undefined || val === '') return 0;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function makeKey(order, model) {
+  return norm(order) + '|||' + normModel(model);
+}
+
+function splitKey(key) {
+  const parts = key.split('|||');
+  return { order_number: parts[0], model_number: parts[1] };
+}
+
+function aggregateCustomer(rows) {
+  const map = new Map();
+  for (const r of rows) {
+    const key = makeKey(r.order_number, r.model_number);
+    if (!map.has(key)) map.set(key, { qty_sum: 0, trucks: new Set(), product_locations: new Set(), display_model: norm(r.model_number) });
+    const e = map.get(key);
+    e.qty_sum += parseQty(r.qty);
+    e.trucks.add(norm(r.truck));
+    e.product_locations.add(norm(r.product_location));
+  }
+  return map;
+}
+
+function aggregatePO(rows) {
+  const map = new Map();
+  for (const r of rows) {
+    const key = makeKey(r.order_number, r.model_number);
+    if (!map.has(key)) map.set(key, { qty_sum: 0, lanes: new Set(), hasTransfer: false, hasShowOrder: false, display_model: norm(r.model_number) });
+    const e = map.get(key);
+    e.qty_sum += parseQty(r.qty);
+    const lane = norm(r.pickup_lane);
+    if (lane) e.lanes.add(lane);
+    if (norm(r.transfer) !== '') e.hasTransfer = true;
+    const colC = norm(r.col_c || '');
+    if (colC.startsWith('P')) e.hasShowOrder = true;
+  }
+  return map;
+}
+
+function categorise(customerRows, poRows) {
+  // Separate negative-qty rows into RETURNS before aggregation
+  const returns = [];
+  const custPositive = [];
+  for (const r of customerRows) {
+    const q = parseQty(r.qty);
+    if (q < 0) {
+      returns.push({
+        source: 'Customer',
+        order_number: norm(r.order_number),
+        model_number: norm(r.model_number),
+        qty: q,
+      });
+    } else {
+      custPositive.push(r);
+    }
+  }
+  const poPositive = [];
+  for (const r of poRows) {
+    const q = parseQty(r.qty);
+    if (q < 0) {
+      returns.push({
+        source: 'PO',
+        order_number: norm(r.order_number),
+        model_number: norm(r.model_number),
+        qty: q,
+      });
+    } else {
+      poPositive.push(r);
+    }
+  }
+
+  const custAgg = aggregateCustomer(custPositive);
+  const poAgg   = aggregatePO(poPositive);
+
+  const boxes = {
+    NOT_ORDERED: [], TRAILER: [], WAREHOUSE: [], EXTRA: [],
+    TRANSFER: [], BACK_ORDERED: [], QTY_MISMATCH: [], WRONG_LANE: [],
+    YONASON: [], MEMO: [], NO_TRUCK: [], RETURNS: returns,
+    SHOW_ORDERS: [],
+  };
+
+  for (const [key, cust] of custAgg) {
+    const { order_number } = splitKey(key);
+    const model_number = cust.display_model; // use original model for display
+
+    // Determine primary truck for ignore check
+    const truckArrForIgnore = [...cust.trucks];
+    const primaryTruckForIgnore = truckArrForIgnore.find(t => t !== '') || '';
+
+    // Skip ignored models (unless truck is Memo/Yonason)
+    if (shouldIgnoreModel(model_number, primaryTruckForIgnore)) continue;
+
+    // A) Customer-only
+    if (!poAgg.has(key)) {
+      if (cust.product_locations.has('FROM TRAILER')) {
+        boxes.TRAILER.push({ order_number, model_number, customer_qty: cust.qty_sum });
+      } else if (cust.product_locations.has('FROM WAREHOUSE')) {
+        boxes.WAREHOUSE.push({ order_number, model_number, customer_qty: cust.qty_sum });
+      } else {
+        boxes.NOT_ORDERED.push({ order_number, model_number, customer_qty: cust.qty_sum });
+      }
+      continue;
+    }
+
+    const po = poAgg.get(key);
+
+    // C) PO qty == 0, customer > 0
+    if (po.qty_sum === 0 && cust.qty_sum > 0) {
+      if (po.hasTransfer) {
+        boxes.TRANSFER.push({ order_number, model_number, customer_qty: cust.qty_sum, po_qty: 0, transfer: 'Yes' });
+      } else {
+        boxes.BACK_ORDERED.push({ order_number, model_number, customer_qty: cust.qty_sum, po_qty: 0, transfer: 'No' });
+      }
+      continue;
+    }
+
+    // D) Qty mismatch
+    if (cust.qty_sum !== po.qty_sum) {
+      boxes.QTY_MISMATCH.push({
+        order_number, model_number,
+        customer_qty: cust.qty_sum, po_qty: po.qty_sum,
+        difference: cust.qty_sum - po.qty_sum,
+      });
+    }
+
+    // E) Lane check
+    const truckArr = [...cust.trucks];
+    const primaryTruck = truckArr.find(t => t !== '') || '';
+
+    if (primaryTruck === 'YONASON') {
+      boxes.YONASON.push({ order_number, model_number, customer_qty: cust.qty_sum, truck: primaryTruck });
+    } else if (primaryTruck === 'MEMO') {
+      boxes.MEMO.push({ order_number, model_number, customer_qty: cust.qty_sum, truck: primaryTruck });
+    } else if (primaryTruck === '') {
+      boxes.NO_TRUCK.push({ order_number, model_number, customer_qty: cust.qty_sum, truck: '' });
+    } else {
+      const expectedLane = TRUCK_LANE_MAP[primaryTruck] || null;
+      if (expectedLane && !po.lanes.has(expectedLane)) {
+        boxes.WRONG_LANE.push({
+          order_number, model_number,
+          customer_qty: cust.qty_sum, po_qty: po.qty_sum,
+          truck: primaryTruck, expected_lane: expectedLane,
+          actual_lanes: [...po.lanes].join(', '),
+        });
+      }
+    }
+  }
+
+  // B) PO-only => Extra or Show Orders (also skip ignored models)
+  for (const [key, po] of poAgg) {
+    if (!custAgg.has(key)) {
+      const { order_number } = splitKey(key);
+      const model_number = po.display_model; // use original model for display
+      if (shouldIgnoreModel(model_number, '')) continue;
+      if (po.hasShowOrder) {
+        boxes.SHOW_ORDERS.push({ order_number, model_number, po_qty: po.qty_sum });
+      } else {
+        boxes.EXTRA.push({ order_number, model_number, po_qty: po.qty_sum });
+      }
+    }
+  }
+
+  const summary = {
+    total_customer_keys: custAgg.size,
+    total_po_keys: poAgg.size,
+    box_counts: {},
+  };
+  for (const [name, rows] of Object.entries(boxes)) {
+    summary.box_counts[name] = rows.length;
+  }
+
+  return { boxes, summary };
+}
+
+// =====================================================================
+//  FILE PARSING
+// =====================================================================
+
+// PO CSV: C(2)=col_c, E(4)=order, F(5)=lane, H(7)=model, J(9)=transfer, L(11)=qty
+function parsePOCsv(text) {
+  const result = Papa.parse(text, { header: false, skipEmptyLines: true });
+  const rows = [];
+  for (let i = 1; i < result.data.length; i++) {
+    const r = result.data[i];
+    if (!r || r.length < 12) continue;
+    rows.push({
+      col_c:        r[2]  || '',
+      order_number: r[4]  || '',
+      pickup_lane:  r[5]  || '',
+      model_number: r[7]  || '',
+      transfer:     r[9]  || '',
+      qty:          r[11] || '',
+    });
+  }
+  return rows;
+}
+
+// Customer XLSX: A(0)=order, U(20)=truck, W(22)=model, X(23)=qty, Z(25)=product_location
+function parseCustomerExcel(arrayBuffer) {
+  const wb = XLSX.read(arrayBuffer, { type: 'array' });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  const data = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+  const rows = [];
+  for (let i = 1; i < data.length; i++) {
+    const r = data[i];
+    if (!r || r.length === 0) continue;
+    rows.push({
+      order_number:     r[0]  ?? '',
+      truck:            r[20] ?? '',
+      model_number:     r[22] ?? '',
+      qty:              r[23] ?? '',
+      product_location: r[25] ?? '',
+    });
+  }
+  return rows;
+}
+
+// =====================================================================
+//  DOWNLOAD HELPERS
+// =====================================================================
+
+function downloadCSV(rows, filename) {
+  if (!rows.length) return;
+  const headers = Object.keys(rows[0]);
+  const lines = [headers.join(',')];
+  for (const row of rows) {
+    lines.push(headers.map(h => {
+      const val = String(row[h] ?? '');
+      if (val.includes(',') || val.includes('"') || val.includes('\n')) {
+        return '"' + val.replace(/"/g, '""') + '"';
+      }
+      return val;
+    }).join(','));
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  triggerDownload(blob, filename + '.csv');
+}
+
+function downloadExcel(rows, filename) {
+  if (!rows.length) return;
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  triggerDownload(blob, filename + '.xlsx');
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// =====================================================================
+//  UI RENDERING
+// =====================================================================
+
+const BOX_CONFIG = [
+  { key: 'NOT_ORDERED',  label: 'NOT ORDERED PIECES',  color: '#e63946' },
+  { key: 'EXTRA',        label: 'EXTRA PIECES',         color: '#2a9d8f' },
+  { key: 'BACK_ORDERED', label: 'BACK ORDERED',         color: '#6c757d' },
+  { key: 'SHOW_ORDERS',  label: 'SHOW ORDERS',          color: '#e76f51' },
+  { key: 'TRAILER',      label: 'TRAILER PIECES',      color: '#f4a261' },
+  { key: 'WAREHOUSE',    label: 'WAREHOUSE PIECES',     color: '#e9c46a' },
+  { key: 'TRANSFER',     label: 'TRANSFER',             color: '#264653' },
+  { key: 'QTY_MISMATCH', label: 'QTY MISMATCH',        color: '#d62828' },
+  { key: 'WRONG_LANE',   label: 'WRONG LANE',           color: '#9b2226' },
+  { key: 'YONASON',      label: 'YONASON',              color: '#457b9d' },
+  { key: 'MEMO',         label: 'MEMO',                 color: '#1d3557' },
+  { key: 'NO_TRUCK',     label: 'NO TRUCK',             color: '#adb5bd' },
+  { key: 'RETURNS',      label: 'RETURNS',              color: '#7b2d8e' },
+];
+
+function renderSummary(summary) {
+  const el = document.getElementById('summaryPanel');
+  let html = '<h2>Summary</h2><div class="summary-grid">';
+  html += summaryCard(summary.total_customer_keys, 'Customer Keys');
+  html += summaryCard(summary.total_po_keys, 'PO Keys');
+  for (const b of BOX_CONFIG) {
+    html += summaryCard(summary.box_counts[b.key] || 0, b.label);
+  }
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function summaryCard(count, label) {
+  return '<div class="summary-card"><div class="count">' + count + '</div><div class="label">' + escapeHtml(label) + '</div></div>';
+}
+
+function renderBoxes(boxes) {
+  const container = document.getElementById('boxesContainer');
+  container.innerHTML = '';
+  for (const b of BOX_CONFIG) {
+    const rows = boxes[b.key] || [];
+    const panel = document.createElement('div');
+    panel.className = 'box-panel';
+
+    // Header
+    const header = document.createElement('div');
+    header.className = 'box-header';
+    const left = document.createElement('div');
+    left.innerHTML = '<span class="box-title" style="color:' + b.color + '">' +
+      (rows.length === 0 ? '+ ' : '- ') + escapeHtml(b.label) + '</span>' +
+      '<span class="box-count ' + (rows.length === 0 ? 'zero' : '') + '">' + rows.length + '</span>';
+
+    const actions = document.createElement('div');
+    actions.className = 'box-actions';
+    if (rows.length > 0) {
+      const csvBtn = document.createElement('button');
+      csvBtn.className = 'btn-sm';
+      csvBtn.textContent = 'CSV';
+      csvBtn.onclick = function(e) { e.stopPropagation(); downloadCSV(rows, b.label); };
+      const xlsBtn = document.createElement('button');
+      xlsBtn.className = 'btn-sm';
+      xlsBtn.textContent = 'Excel';
+      xlsBtn.onclick = function(e) { e.stopPropagation(); downloadExcel(rows, b.label); };
+      actions.appendChild(csvBtn);
+      actions.appendChild(xlsBtn);
+    }
+
+    header.appendChild(left);
+    header.appendChild(actions);
+
+    // Body
+    const body = document.createElement('div');
+    body.className = 'box-body' + (rows.length === 0 ? ' collapsed' : '');
+
+    if (rows.length === 0) {
+      body.innerHTML = '<div class="empty-msg">No exceptions in this category</div>';
+    } else {
+      body.appendChild(buildTable(rows));
+    }
+
+    header.onclick = function() {
+      body.classList.toggle('collapsed');
+      const titleSpan = left.querySelector('.box-title');
+      if (body.classList.contains('collapsed')) {
+        titleSpan.innerHTML = '+ ' + escapeHtml(b.label);
+      } else {
+        titleSpan.innerHTML = '- ' + escapeHtml(b.label);
+      }
+      titleSpan.style.color = b.color;
+    };
+
+    panel.appendChild(header);
+    panel.appendChild(body);
+    container.appendChild(panel);
+  }
+}
+
+function buildTable(rows) {
+  const table = document.createElement('table');
+  table.className = 'data-table';
+  const cols = Object.keys(rows[0]);
+
+  // thead
+  const thead = document.createElement('thead');
+  const tr = document.createElement('tr');
+  for (const c of cols) {
+    const th = document.createElement('th');
+    th.textContent = c;
+    tr.appendChild(th);
+  }
+  thead.appendChild(tr);
+  table.appendChild(thead);
+
+  // tbody
+  const tbody = document.createElement('tbody');
+  for (const row of rows) {
+    const rr = document.createElement('tr');
+    for (const c of cols) {
+      const td = document.createElement('td');
+      td.textContent = row[c] ?? '';
+      rr.appendChild(td);
+    }
+    tbody.appendChild(rr);
+  }
+  table.appendChild(tbody);
+  return table;
+}
+
+function escapeHtml(str) {
+  const d = document.createElement('div');
+  d.textContent = str;
+  return d.innerHTML;
+}
+
+// =====================================================================
+//  MAIN EVENT HANDLER
+// =====================================================================
+
+document.getElementById('btnProcess').addEventListener('click', async function() {
+  const poInput = document.getElementById('poFile');
+  const custInput = document.getElementById('custFile');
+  const errorEl = document.getElementById('errorMsg');
+  const resultsEl = document.getElementById('results');
+
+  errorEl.textContent = '';
+  resultsEl.style.display = 'none';
+
+  if (!poInput.files[0] || !custInput.files[0]) {
+    errorEl.textContent = 'Please select both files.';
+    return;
+  }
+
+  const btn = document.getElementById('btnProcess');
+  btn.disabled = true;
+  btn.textContent = 'Processing...';
+
+  try {
+    // Read PO CSV
+    const poText = await poInput.files[0].text();
+    const poRows = parsePOCsv(poText);
+
+    // Read Customer Excel
+    const custBuf = await custInput.files[0].arrayBuffer();
+    const custRows = parseCustomerExcel(custBuf);
+
+    if (poRows.length === 0) throw new Error('PO file appears empty or could not be parsed.');
+    if (custRows.length === 0) throw new Error('Customer file appears empty or could not be parsed.');
+
+    // Run comparison
+    const result = categorise(custRows, poRows);
+
+    // Render
+    renderSummary(result.summary);
+    renderBoxes(result.boxes);
+    resultsEl.style.display = 'block';
+  } catch (err) {
+    errorEl.textContent = 'Error: ' + err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Process';
+  }
+});
+</script>
+</body>
+</html>
