@@ -194,6 +194,11 @@ function normModel(val) {
   return norm(val).replace(/[\s\-]/g, '');
 }
 
+// Normalize order number for matching: trim, uppercase, remove all letters
+function normOrder(val) {
+  return norm(val).replace(/[A-Z]/g, '');
+}
+
 function parseQty(val) {
   if (val === null || val === undefined || val === '') return 0;
   const n = Number(val);
@@ -201,7 +206,7 @@ function parseQty(val) {
 }
 
 function makeKey(order, model) {
-  return norm(order) + '|||' + normModel(model);
+  return normOrder(order) + '|||' + normModel(model);
 }
 
 function splitKey(key) {
